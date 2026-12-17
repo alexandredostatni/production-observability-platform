@@ -19,3 +19,28 @@ def health_check():
         "status": "healthy",
         "application": "production-observability-platform"
     }
+
+from fastapi import HTTPException
+
+from application.database.mongo import check_connection
+
+
+@app.get("/ready", tags=["Health"])
+def readiness_check():
+
+    try:
+        check_connection()
+
+        return {
+            "status": "ready",
+            "database": "connected"
+        }
+
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "not_ready",
+                "database": "disconnected"
+            }
+        )

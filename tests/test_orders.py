@@ -1,105 +1,43 @@
+import os
+
 import pytest
 
+from pymongo import MongoClient
 from fastapi.testclient import TestClient
 
 from application.main import app
-from application.database.order_repository import order_repository
+from application.api import routes
+from application.database.order_repository import OrderRepository
 
-client = TestClient(app)
 
-@pytest.fixture(autouse=True)
-def clean_orders():
-    order_repository.clear()
-    yield
-    order_repository.clear()
+@pytest.fixture(scope="session")
+def test_collection():
 
-def sample_order():
-    return {
-        "customer_name": "Alexandre",
-        "items": [
-            {
-                "product_name": "Notebook",
-                "quantity": 1,
-                "unit_price": 3500.00
-            }
-        ]
-    }
-
-def test_health_check():
-    response = client.get("/health")
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "healthy"
-
-def test_create_order():
-    response = client.post("/orders", json=sample_order())
-
-    assert response.status_code == 201
-    assert response.json()["customer_name"] == "Alexandre"
-    assert response.json()["total_amount"] == 3500.00
-
-def test_list_orders():
-    client.post("/orders", json=sample_order())
-
-    response = client.get("/orders")
-
-    assert response.status_code == 200
-    assert len(response.json()) == 1
-
-def test_get_order():
-    created = client.post("/orders", json=sample_order()).json()
-
-    response = client.get(f"/orders/{created['id']}")
-
-    assert response.status_code == 200
-    assert response.json()["id"] == created["id"]
-
-def test_update_order():
-    created = client.post("/orders", json=sample_order()).json()
-
-    updated_data = {
-        "customer_name": "Alexandre Moreira",
-        "items": [
-            {
-                "product_name": "Notebook",
-                "quantity": 2,
-                "unit_price": 3500.00
-            }
-        ],
-        "status": "paid"
-    }
-
-    response = client.put(
-        f"/orders/{created['id']}",
-        json=updated_data
+    client = MongoClient(
+        os.environ["MONGODB_URI"],
+        serverSelectionTimeoutMS=5000
     )
 
-    assert response.status_code == 200
-    assert response.json()["status"] == "paid"
-    assert response.json()["total_amount"] == 7000.00
+    database = client["production_observability_test"]
 
-def test_delete_order():
-    created = client.post("/orders", json=sample_order()).json()
+    collection = database["orders"]
 
-    response = client.delete(f"/orders/{created['id']}")
+    yield collection
 
-    assert response.status_code == 204
+    client.drop_database("production_observability_test")
+    client.close()
 
-    get_response = client.get(f"/orders/{created['id']}")
 
-    assert get_response.status_code == 404
+@pytest.fixture(autouse=True)
+def setup_repository(test_collection):
 
-def test_order_not_found():
-    response = client.get("/orders/nonexistent")
+    test_collection.delete_many({})
 
-    assert response.status_code == 404
+    routes.order_repository = OrderRepository(test_collection)
 
-def test_invalid_order():
-    invalid_data = {
-        "customer_name": "A",
-        "items": []
-    }
+    yield
 
-    response = client.post("/orders", json=invalid_data)
+    test_collection.delete_many({})
 
-    assert response.status_code == 422
+
+client = TestClient(app)

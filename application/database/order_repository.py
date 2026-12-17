@@ -1,3 +1,8 @@
+from bson import ObjectId
+from bson.errors import InvalidId
+
+from application.database.mongo import orders_collection
+
 from application.models.order import (
     OrderCreate,
     OrderResponse,
@@ -7,57 +12,83 @@ from application.models.order import (
 
 class OrderRepository:
 
-    def __init__(self):
-        self.orders: dict[str, OrderResponse] = {}
+    def __init__(self, collection):
+        self.collection = collection
 
-    def create(self, order: OrderCreate) -> OrderResponse:
-        import uuid
+    def _to_response(self, document):
 
-        order_data = order.model_dump()
-
-        order_response = OrderResponse(
-            id=str(uuid.uuid4()),
-            status="pending",
-            **order_data
-        )
-
-        self.orders[order_response.id] = order_response
-
-        return order_response
-
-    def get_all(self) -> list[OrderResponse]:
-        return list(self.orders.values())
-
-    def get_by_id(self, order_id: str):
-        return self.orders.get(order_id)
-
-    def update(
-        self,
-        order_id: str,
-        order: OrderUpdate
-    ):
-        if order_id not in self.orders:
+        if document is None:
             return None
 
-        updated_order = OrderResponse(
-            id=order_id,
-            **order.model_dump()
+        data = {
+            key: value
+            for key, value in document.items()
+            if key != "_id"
+        }
+
+        data["id"] = str(document["_id"])
+
+        return OrderResponse(**data)
+
+    def create(self, order: OrderCreate):
+
+        result = self.collection.insert_one(
+            order.model_dump()
         )
 
-        self.orders[order_id] = updated_order
+        return self.get_by_id(str(result.inserted_id))
 
-        return updated_order
+    def get_all(self):
 
-    def delete(self, order_id: str) -> bool:
-        if order_id not in self.orders:
+        documents = self.collection.find().sort("_id", -1)
+
+        return [
+            self._to_response(document)
+            for document in documents
+        ]
+
+    def get_by_id(self, order_id: str):
+
+        try:
+            object_id = ObjectId(order_id)
+        except (InvalidId, TypeError):
+            return None
+
+        document = self.collection.find_one(
+            {"_id": object_id}
+        )
+
+        return self._to_response(document)
+
+    def update(self, order_id: str, order: OrderUpdate):
+
+        try:
+            object_id = ObjectId(order_id)
+        except (InvalidId, TypeError):
+            return None
+
+        result = self.collection.update_one(
+            {"_id": object_id},
+            {"$set": order.model_dump()}
+        )
+
+        if result.matched_count == 0:
+            return None
+
+        return self.get_by_id(order_id)
+
+    def delete(self, order_id: str):
+
+        try:
+            object_id = ObjectId(order_id)
+        except (InvalidId, TypeError):
             return False
 
-        del self.orders[order_id]
+        result = self.collection.delete_one(
+            {"_id": object_id}
+        )
 
-        return True
-
-    def clear(self):
-        self.orders.clear()
+        return result.deleted_count == 1
 
 
-order_repository = OrderRepository()
+order_repository = OrderRepository(orders_collection)
